@@ -78,7 +78,7 @@ models/
         transformer/
 ```
 
-Download the files for text-to-video-and-audio (T2VA) from the package root. The default 50-point schedule uses the prepared BF16 modulation bank. This set takes about 128 GB. [h3 model folder](https://huggingface.co/nihui-szyl/h3-ncnn/tree/main/h3)
+Download the files for text-to-video-and-audio (T2VA) from the package root. The default 50-point schedule uses the prepared BF16 modulation bank. This set takes about 128 GB. [h3 model folder(huggingface)](https://huggingface.co/nihui-szyl/h3-ncnn/tree/main/h3) or [h3 model folder(modelscope)](https://www.modelscope.cn/models/nihuisyzl/h3-ncnn)
 
 ```shell
 hf download nihui-szyl/h3-ncnn --local-dir models \
