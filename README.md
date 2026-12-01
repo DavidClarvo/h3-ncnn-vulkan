@@ -39,16 +39,16 @@ minimax-h3 text-to-video 832x480, 124 frames, 14GiB RAM budget
 |dit transformer 2nd step(s/it) less is better|RX9060XT|RTX3060|
 |:-:|:-:|:-:|
 |stable-diffusion.cpp (vulkan) 20261127|83.81|375.59|
-|h3-ncnn-vulkan 20261127|59.98|138.93|
+|h3-ncnn-vulkan 20261201|51.15|101.46|
 
 minimax-h3 FL2VA 832x480, 56 frames, 14GiB RAM budget
 |dit transformer step(s/it) less is better|RX9060XT|
 |:-:|:-:|
 |stable-diffusion.cpp (vulkan) 20261127|46.19|
-|h3-ncnn-vulkan 20261127 rough-mode 0|30.97|
-|h3-ncnn-vulkan 20261127 rough-mode 1|28.43|
-|h3-ncnn-vulkan 20261127 rough-mode 2|27.98|
-|h3-ncnn-vulkan 20261127 rough-mode 3|23.96|
+|h3-ncnn-vulkan 20261201 rough-mode 0|25.50|
+|h3-ncnn-vulkan 20261201 rough-mode 1|23.54|
+|h3-ncnn-vulkan 20261201 rough-mode 2|22.53|
+|h3-ncnn-vulkan 20261201 rough-mode 3|19.43|
 
 ## Download
 
@@ -150,25 +150,27 @@ The table gives estimated planning budgets with disk weight streaming, rounded u
 
 | Output resolution | Frames | Duration | RAM budget (MiB) | VRAM budget (MiB) |
 |---|---:|---:|---:|---:|
-| 640 × 352 | 56 | 2.33 s | 1664 | 1792 |
-| 640 × 352 | 124 | 5.17 s | 1664 | 3072 |
-| 640 × 352 | 243 | 10.13 s | 1664 | 5376 |
-| 832 × 480 | 56 | 2.33 s | 1664 | 2688 |
-| 832 × 480 | 124 | 5.17 s | 1664 | 4992 |
-| 832 × 480 | 243 | 10.13 s | 1664 | 8704 |
-| 1024 × 1024 | 124 | 5.17 s | 1664 | 11392 |
-| 1280 × 736 | 56 | 2.33 s | 1664 | 5120 |
-| 1280 × 736 | 124 | 5.17 s | 1664 | 10240 |
-| 1280 × 736 | 243 | 10.13 s | 1664 | 19328 |
-| 1920 × 1088 | 56 | 2.33 s | 3072 | 10368 |
-| 1920 × 1088 | 124 | 5.17 s | 3200 | 21760 |
-| 1920 × 1088 | 243 | 10.13 s | 3200 | 41600 |
-| 640 × 352 | 489 (joined) | 20.38 s | 1664 | 4352 |
-| 1280 × 736 | 489 (joined) | 20.38 s | 1792 | 15488 |
+| 640 × 352 | 56 | 2.33 s | 1408 | 1408 |
+| 640 × 352 | 124 | 5.17 s | 1408 | 2304 |
+| 640 × 352 | 243 | 10.13 s | 1408 | 3712 |
+| 832 × 480 | 56 | 2.33 s | 1408 | 2048 |
+| 832 × 480 | 124 | 5.17 s | 1408 | 3584 |
+| 832 × 480 | 243 | 10.13 s | 1408 | 5760 |
+| 1024 × 1024 | 124 | 5.17 s | 1664 | 7424 |
+| 1280 × 736 | 56 | 2.33 s | 1664 | 3584 |
+| 1280 × 736 | 124 | 5.17 s | 1664 | 6784 |
+| 1280 × 736 | 243 | 10.13 s | 1664 | 12416 |
+| 1920 × 1088 | 56 | 2.33 s | 3072 | 6784 |
+| 1920 × 1088 | 124 | 5.17 s | 3200 | 13952 |
+| 1920 × 1088 | 243 | 10.13 s | 3200 | 26496 |
+| 640 × 352 | 489 (joined) | 20.38 s | 1536 | 3072 |
+| 1280 × 736 | 489 (joined) | 20.38 s | 1792 | 9984 |
 
 The estimates use the prompt in the memory example below, 24 fps, the default 50 scheduler points, a portable BF16 modulation bank, rough mode 0 and WebM output. Single-segment rows use T2VA. Joined rows use FL2VA with four image keyframes and segments of 158, 158 and 175 frames.
 
-The planner uses the ncnn graph, tensor sizes and allocation lifetimes on the selected Vulkan device, including video VAE tiles and the modulation producer when a bank needs baking. The OS and Vulkan driver need additional capacity. With the bundled ncnn revision, mapped weight pages can stay resident during disk paging, so process RAM can exceed the planning budget.
+The DiT fuses the gate and up projections in each feed-forward block. The planner selects how many token rows to process at once and which paged weights to keep between tiles. AdaLN processes up to 1024 token rows at a time. Attention processes up to 1024 query rows at a time. Each row attends to all keys and values. For long sequences, packed heads are unpacked in groups of up to eight. On devices using the standard attention kernel, the tile size adapts to the key sequence length to keep the score buffer within a 128 MiB target.
+
+The planner uses the ncnn graph, tensor sizes and allocation lifetimes on the selected Vulkan device, including DiT tiles, video VAE tiles and the modulation producer when a bank needs baking. The OS and Vulkan driver need additional capacity. With the bundled ncnn revision, mapped weight pages can stay resident during disk paging, so process RAM can exceed the planning budget.
 
 ### Example Command
 

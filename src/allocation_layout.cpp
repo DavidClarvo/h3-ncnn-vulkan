@@ -1,12 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "memory_budget.h"
+#include "h3ffn.h"
 #include <algorithm>
 #include <gpu.h>
 #include <map>
 #include <numeric>
+#include <option.h>
 
 namespace h3
 {
+uint32_t flash_attention_output_limit(const ncnn::VulkanDevice* device, bool bf16)
+{
+    const auto& info = device->info;
+    if (!bf16 || info.vendor_id() == 0x5143)
+        return 0;
+    if (!info.support_bf16_cooperative_matrix())
+        return 32 * 8; // ncnn's non-cooperative Flash Attention tile.
+
+    const uint32_t required
+        = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
+    if ((info.support_subgroup_ops() & required) != required)
+        return 0;
+    int m = 0, n = 0, k = 0, subgroup = 0;
+    info.get_optimal_cooperative_matrix_mnk(1024, 1024, 1024, VK_COMPONENT_TYPE_BFLOAT16_KHR,
+        VK_COMPONENT_TYPE_FLOAT32_KHR, VK_SCOPE_SUBGROUP_KHR, m, n, k, subgroup);
+    if (!m || !n || n % 8 || k != n || subgroup < n)
+        return 0;
+
+    int sm = 2, wm = 2, pn = std::min(4, subgroup / n);
+    for (;;)
+    {
+        const uint64_t rows = static_cast<uint64_t>(sm * wm * m);
+        const uint64_t shared = 16 * (rows + static_cast<uint64_t>(pn * n)) * (k / 8)
+            + 4 * rows * static_cast<uint64_t>((pn + 1) * n + 3);
+        const uint32_t invocations = static_cast<uint32_t>(subgroup * wm);
+        if (shared <= info.max_shared_memory_size() && invocations <= info.max_workgroup_invocations()
+            && invocations <= info.max_workgroup_size_x()
+            && static_cast<uint32_t>(wm) <= info.max_compute_workgroup_subgroups())
+            return static_cast<uint32_t>(n * 8);
+        if (pn > 1)
+            pn /= 2;
+        else if (wm > 1)
+            wm = 1;
+        else if (sm > 1)
+            sm = 1;
+        else
+            return 0;
+    }
+}
+
 AllocationLayout query_allocation_layout(const ncnn::VulkanDevice* device, bool bf16)
 {
     AllocationLayout result;
@@ -15,6 +57,11 @@ AllocationLayout query_allocation_layout(const ncnn::VulkanDevice* device, bool 
     result.winograd23 = false;
     result.winograd43 = false;
     const auto& info = device->info;
+    VkPhysicalDeviceProperties properties;
+    ncnn::vkGetPhysicalDeviceProperties(info.physical_device(), &properties);
+    result.max_storage_buffer_range = properties.limits.maxStorageBufferRange;
+    result.max_buffer_size = info.max_buffer_size();
+    result.max_memory_allocation = info.max_memory_allocation_size();
     result.discrete = info.type() == 0;
     result.buffer_alignment = info.buffer_offset_alignment();
     if (info.type() == 1)
@@ -32,47 +79,21 @@ AllocationLayout query_allocation_layout(const ncnn::VulkanDevice* device, bool 
     result.subgroup_reductions = info.subgroup_size() >= 4 && info.subgroup_size() <= 128
         && (info.support_subgroup_ops() & reduction) == reduction;
     const bool cooperative = bf16 && info.support_bf16_cooperative_matrix() && info.vendor_id() != 0x5143;
-    result.flash_attention = bf16;
-    result.flash_output_limit = 32 * 8; // ncnn's non-cooperative FA tile N.
-    if (cooperative)
+    if (cooperative && info.support_bf16_storage() && info.support_cooperative_matrix())
     {
-        const uint32_t required = reduction | VK_SUBGROUP_FEATURE_SHUFFLE_BIT;
-        result.flash_attention = (info.support_subgroup_ops() & required) == required;
-        int m = 0, n = 0, k = 0, subgroup = 0;
-        info.get_optimal_cooperative_matrix_mnk(1024, 1024, 1024, VK_COMPONENT_TYPE_BFLOAT16_KHR,
-            VK_COMPONENT_TYPE_FLOAT32_KHR, VK_SCOPE_SUBGROUP_KHR, m, n, k, subgroup);
-        if (!m || n % 8 || k % 8 || n != k || subgroup < n)
-            result.flash_attention = false;
-        else
+        ncnn::Option opt;
+        opt.use_vulkan_compute = true;
+        opt.use_bf16_packed = info.support_bf16_packed();
+        opt.use_bf16_storage = true;
+        opt.use_fp16_packed = false;
+        opt.use_fp16_storage = false;
+        opt.use_fp16_arithmetic = false;
+        result.ffn_weight_columns = [device, opt](int rows, int k, int n, bool gate)
         {
-            result.flash_output_limit = static_cast<uint32_t>(n * 8);
-            int sm = 2, wm = 2, pn = std::min(4, subgroup / n);
-            for (;;)
-            {
-                const uint64_t rows = static_cast<uint64_t>(sm * wm * m);
-                const uint64_t shared = 16 * (rows + static_cast<uint64_t>(pn * n)) * (k / 8)
-                    + 4 * rows * static_cast<uint64_t>((pn + 1) * n + 3);
-                const uint32_t invocations = static_cast<uint32_t>(subgroup * wm);
-                if (shared <= info.max_shared_memory_size() && invocations <= info.max_workgroup_invocations()
-                    && invocations <= info.max_workgroup_size_x()
-                    && static_cast<uint32_t>(wm) <= info.max_compute_workgroup_subgroups())
-                    break;
-                if (pn > 1)
-                    pn /= 2;
-                else if (wm > 1)
-                    wm = 1;
-                else if (sm > 1)
-                    sm = 1;
-                else
-                {
-                    result.flash_attention = false;
-                    break;
-                }
-            }
-        }
+            return ffn_weight_columns(device, opt, rows, k, n, gate);
+        };
     }
-    if (info.vendor_id() == 0x5143)
-        result.flash_attention = false;
+    result.flash_output_limit = flash_attention_output_limit(device, bf16);
     result.gemm_weight_shape
         = [device, cooperative](std::string& resource_error, uint64_t raw_m, uint64_t raw_n, uint64_t raw_k)
     {

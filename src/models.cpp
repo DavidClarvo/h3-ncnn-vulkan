@@ -3,7 +3,8 @@
 #include "runtime.h"
 #include "lora.h"
 #include "reference_kv.h"
-#include "rough_graph.h"
+#include "transformer_graph.h"
+#include "transformer_tiles.h"
 #include "snake.h"
 
 #include <command.h>
@@ -172,17 +173,27 @@ ncnn::Net* H3ModelSet::prepare(std::string& error, Component component)
             net->set_weight_file_directory(temporary.string().c_str());
         }
     }
-    const bool rough = cache_ && (component == Component::TransformerCore || component == Component::ReferenceTransformerCore);
+    const bool transformer = component == Component::TransformerCore || component == Component::ReferenceTransformerCore;
+    const bool rough = cache_ && transformer;
     const std::string param = path + ".ncnn.param";
     int load_result;
-    if (rough || (lora_ && lora_->live(component)))
+    if (transformer || (lora_ && lora_->live(component)))
     {
         const auto core = read_memory_graph(error, param);
         if (!core)
             return nullptr;
-        auto graph = rough ? make_rough_graph(error, *core) : *core;
-        if (!error.empty())
-            return nullptr;
+        auto graph = *core;
+        if (transformer)
+        {
+            if (!register_transformer_tiles(*net))
+            {
+                error = "cannot register transformer tiles";
+                return nullptr;
+            }
+            prepare_transformer_graph(error, graph, rough, plan.ffn_rows, plan.ffn_keep_weights);
+            if (!error.empty())
+                return nullptr;
+        }
         if (lora_)
             lora_->add_live_graph(error, component, graph);
         if (!error.empty())
@@ -192,7 +203,7 @@ ncnn::Net* H3ModelSet::prepare(std::string& error, Component component)
             error = "cannot register the transformer K/V cache layer";
             return nullptr;
         }
-        load_result = net->load_param_mem(rough_graph_param(graph).c_str());
+        load_result = net->load_param_mem(graph_param(graph).c_str());
     }
     else
         load_result = net->load_param(param.c_str());
