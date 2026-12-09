@@ -524,3 +524,28 @@ Before installing h3-ncnn-vulkan, make sure you have the following:
 | Git | 2.40+ | For cloning submodules |
 
 Check versions: `java -version`, `mvn -v`, `git --version`
+
+
+## CSRF Protection
+
+h3-ncnn-vulkan enables CSRF protection by default.
+
+### How it works
+- Double Submit Cookie pattern
+- Cookie `XSRF-TOKEN` set on first GET
+- Must send `X-XSRF-TOKEN` header on all mutating requests
+- Automatic in Angular/React with axios/fetch interceptors
+
+### Exempt paths (safe)
+```yaml
+repo:
+  security:
+    csrf:
+      exempt-paths:
+        - /api/auth/login
+        - /api/auth/refresh
+        - /actuator/health
+```
+
+### Disable CSRF for pure API sites
+If you use only bearer tokens (no cookies), CSRF is not needed and can be disabled.
