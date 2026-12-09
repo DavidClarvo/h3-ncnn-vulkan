@@ -511,3 +511,16 @@ The standalone package includes third-party license notices.
 Source code is licensed under Apache-2.0. [Project license](LICENSE)
 
 The checkpoint and converted weights are subject to the terms for access, use and redistribution in the MiniMax H3 Community License. [Model license](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)
+
+
+## Prerequisites
+
+Before installing h3-ncnn-vulkan, make sure you have the following:
+
+| Tool | Version | Notes |
+|------|---------|-------|
+| Java | 21+ | LTS recommended |
+| Maven | 3.9+ | Or Gradle 8.x |
+| Git | 2.40+ | For cloning submodules |
+
+Check versions: `java -version`, `mvn -v`, `git --version`
